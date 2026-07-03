@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>In Bloom</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,300;1,400;1,500&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{ --plum:#120818; --plum-2:#221030; --rose:#ff7ec2; --blush:#ffc4e3; --coral:#ff4fa3; --gold:#ffd98a; --cream:#fdf6f0; }
+  *{ box-sizing:border-box; }
+  html,body{ height:100%; }
+  body{ margin:0; background:radial-gradient(120% 120% at 50% 0%, var(--plum-2), var(--plum) 60%);
+    color:var(--cream); font-family:"Inter", system-ui, sans-serif; overflow:hidden; -webkit-font-smoothing:antialiased; }
+  #cam{ position:fixed; left:0; top:0; width:2px; height:2px; opacity:.001; pointer-events:none; }
+  #stage{ position:fixed; inset:0; width:100%; height:100%; display:block; }
+
+  .intro{ position:fixed; inset:0; z-index:5; display:flex; align-items:center; justify-content:center; padding:24px;
+    background:radial-gradient(90% 90% at 50% 40%, rgba(34,16,48,.6), rgba(18,8,24,.95) 75%); backdrop-filter:blur(2px); transition:opacity 1.1s ease; }
+  .card{ max-width:470px; text-align:center; }
+  .eyebrow{ font-size:12px; letter-spacing:.32em; text-transform:uppercase; color:var(--rose); opacity:.9; margin:0 0 18px; }
+  .title{ font-family:"Cormorant Garamond", serif; font-style:italic; font-weight:400; font-size:clamp(56px, 13vw, 104px);
+    line-height:.92; margin:0; color:var(--blush); text-shadow:0 0 42px rgba(255,126,194,.55); }
+  .tagline{ font-family:"Cormorant Garamond", serif; font-size:clamp(18px,4.6vw,23px); font-style:italic; color:var(--rose); margin:14px 0 28px; font-weight:300; }
+  .how{ list-style:none; margin:0 0 28px; padding:0; display:grid; gap:9px; text-align:left; max-width:360px; margin-inline:auto; }
+  .how li{ font-size:13.5px; color:rgba(253,246,240,.74); font-weight:300; display:flex; gap:11px; align-items:baseline; line-height:1.4; }
+  .how b{ color:var(--gold); font-weight:500; min-width:132px; display:inline-block; }
+  .begin{ font-family:"Inter",sans-serif; font-size:14px; letter-spacing:.04em; color:var(--cream); cursor:pointer; padding:14px 30px;
+    border-radius:999px; background:rgba(255,126,194,.07); border:1px solid rgba(255,126,194,.6); transition:background .35s ease, color .35s ease, transform .2s ease; }
+  .begin:hover{ background:var(--rose); color:var(--plum); }
+  .begin:active{ transform:scale(.97); }
+  .begin:disabled{ opacity:.5; cursor:default; }
+  .begin:focus-visible{ outline:2px solid var(--gold); outline-offset:3px; }
+  .status{ min-height:20px; margin-top:16px; font-size:12.5px; color:rgba(255,196,227,.85); font-weight:300; }
+
+  .hint{ position:fixed; left:50%; bottom:max(22px, env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:4;
+    display:flex; align-items:center; gap:10px; padding:9px 16px; border-radius:999px; background:rgba(18,8,24,.55);
+    border:1px solid rgba(255,126,194,.25); backdrop-filter:blur(8px); font-size:12.5px; letter-spacing:.02em;
+    color:rgba(253,246,240,.85); opacity:0; transition:opacity .8s ease; pointer-events:none; white-space:nowrap; }
+  .hint .dot{ width:8px; height:8px; border-radius:50%; background:var(--coral); box-shadow:0 0 10px var(--coral); transition:background .4s, box-shadow .4s; }
+  .hidden{ opacity:0 !important; pointer-events:none; }
+  @media (prefers-reduced-motion: reduce){ .intro,.hint,.begin{ transition:none; } }
+</style>
+</head>
+<body>
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="stage"></canvas>
+
+  <div class="intro" id="intro">
+    <div class="card">
+      <p class="eyebrow">a garden grown by hand</p>
+      <h1 class="title">In&nbsp;Bloom</h1>
+      <p class="tagline">Open your hands and light grows into flowers.</p>
+      <ul class="how">
+        <li><b>Left palm open</b><span>the glowing petals spread and bloom.</span></li>
+        <li><b>Left thumb &amp; finger</b><span>pull them apart and the stems grow tall.</span></li>
+        <li><b>Right palm open</b><span>everything glows brighter.</span></li>
+        <li><b>Your face</b><span>a crown of glowing flowers rests on your head.</span></li>
+      </ul>
+      <button class="begin" id="begin">Allow camera &amp; begin</button>
+      <p class="status" id="status"></p>
+    </div>
+  </div>
+
+  <div class="hint" id="hint"><span class="dot" id="dot"></span><span id="hintText">Left palm to bloom · right palm to glow</span></div>
+
+<script type="module">
+import { FilesetResolver, HandLandmarker, FaceDetector }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs";
+
+const VISION_WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm";
+const HAND_MODEL  = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const FACE_MODEL  = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+
+const video=document.getElementById('cam'), canvas=document.getElementById('stage'), ctx=canvas.getContext('2d');
+const intro=document.getElementById('intro'), begin=document.getElementById('begin'), statusEl=document.getElementById('status');
+const hint=document.getElementById('hint'), hintText=document.getElementById('hintText'), dot=document.getElementById('dot');
+
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const dpr = Math.min(window.devicePixelRatio || 1, 2);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+let handLandmarker, faceDetector, running=false;
+
+function resize(){ const w=innerWidth,h=innerHeight; canvas.style.width=w+'px'; canvas.style.height=h+'px'; canvas.width=Math.round(w*dpr); canvas.height=Math.round(h*dpr); }
+resize(); addEventListener('resize', resize);
+
+/* ---------- luminous colorways ---------- */
+const CROWN_BLOOMS = [
+  {hue:326,sat:95,lit:64},{hue:336,sat:100,lit:68},{hue:312,sat:90,lit:62},{hue:346,sat:100,lit:72},
+  {hue:300,sat:80,lit:66},{hue:44,sat:95,lit:70},{hue:330,sat:95,lit:60},{hue:352,sat:95,lit:70},
+  {hue:318,sat:92,lit:64},{hue:290,sat:75,lit:68},{hue:36,sat:90,lit:74},{hue:340,sat:98,lit:66}
+];
+const VASE_BLOOMS = [
+  {hue:330,sat:98,lit:64},{hue:316,sat:92,lit:62},{hue:344,sat:100,lit:70},{hue:300,sat:82,lit:66},
+  {hue:336,sat:96,lit:66},{hue:44,sat:95,lit:70},{hue:324,sat:94,lit:62},{hue:352,sat:96,lit:70},{hue:308,sat:88,lit:64}
+];
+const STEM={hue:145,sat:85,lit:66};
+
+/* ---------- state ---------- */
+let bloomLevel=0, bloomTarget=0;          // LEFT palm openness
+let growthLevel=0, growthTarget=0;        // LEFT thumb-index spread (holds when hand leaves)
+const GLOW_BASE=0.55;
+let GLOW=GLOW_BASE, glowTarget=GLOW_BASE; // RIGHT palm openness -> global luminosity
+let leftHand=null, leftFade=0, rightHand=null, rightFade=0, measure=null;
+let face=null, crownAng=0;
+const fallers=[], sparks=[];
+
+/* ---------- video -> mirrored canvas (cover) ---------- */
+function getMap(){
+  const cw=canvas.width, ch=canvas.height, vw=video.videoWidth||1280, vh=video.videoHeight||720;
+  const s=Math.max(cw/vw, ch/vh), dw=vw*s, dh=vh*s, dx=(cw-dw)/2, dy=(ch-dh)/2;
+  return { cw,ch,dw,dh,dx,dy, x:nx=>cw-(dx+nx*dw), y:ny=>dy+ny*dh };
+}
+
+/* ---------- gesture metrics ---------- */
+function metrics(lm){
+  const d=(a,b)=>Math.hypot(lm[a].x-lm[b].x, lm[a].y-lm[b].y);
+  const palm=d(0,9)||1e-4;
+  const bloomR=((d(12,0)+d(16,0)+d(20,0))/3)/palm;
+  const pinch=d(4,8)/palm;
+  return { bloom:clamp((bloomR-1.3)/(2.15-1.3),0,1), growth:clamp((pinch-0.35)/(1.5-0.35),0,1) };
+}
+
+const easeOut=t=>1-Math.pow(1-t,3);
+const hsla=(h,s,l,a)=>`hsla(${h} ${s}% ${clamp(l,0,100)}% / ${clamp(a,0,1)})`;
+
+/* ---------- pointed luminous petal ---------- */
+function petalShape(len,wid){
+  ctx.beginPath(); ctx.moveTo(0,0);
+  ctx.bezierCurveTo(wid, -len*0.3, wid*0.72, -len*0.78, 0, -len);
+  ctx.bezierCurveTo(-wid*0.72, -len*0.78, -wid, -len*0.3, 0, 0); ctx.closePath();
+}
+
+/* ---------- glowing flower head ---------- */
+function drawRose(x,y,size,bloom,c,t,rot){
+  const open=easeOut(clamp(bloom,0,1));
+  const pulse=reduceMotion?1:(0.94+0.06*Math.sin(t*0.002+x*0.01));
+  ctx.save(); ctx.translate(x,y); if(rot)ctx.rotate(rot);
+  ctx.globalCompositeOperation='lighter';
+  const hr=size*(1.6+1.0*open)*pulse;
+  const halo=ctx.createRadialGradient(0,0,0,0,0,hr);
+  halo.addColorStop(0,hsla(c.hue,c.sat,c.lit,0.30*GLOW*(0.35+0.65*open)));
+  halo.addColorStop(0.55,hsla(c.hue,c.sat,c.lit,0.10*GLOW*(0.35+0.65*open)));
+  halo.addColorStop(1,hsla(c.hue,c.sat,c.lit,0));
+  ctx.fillStyle=halo; ctx.beginPath(); ctx.arc(0,0,hr,0,6.29); ctx.fill();
+  ctx.globalCompositeOperation='source-over';
+
+  const spread=0.10+0.55*open;
+  const whorls=[ {n:5,len:1.0,wid:0.42}, {n:3,len:0.82,wid:0.46} ];
+  for(const W of whorls){
+    for(let i=0;i<W.n;i++){
+      const a=(i-(W.n-1)/2)*spread;
+      ctx.save(); ctx.rotate(a);
+      const len=size*W.len*(0.55+0.45*open), wid=size*W.wid;
+      const g=ctx.createLinearGradient(0,0,0,-len);
+      g.addColorStop(0,hsla(c.hue,c.sat,c.lit-34,0.95));
+      g.addColorStop(0.6,hsla(c.hue,c.sat,c.lit-8,0.95));
+      g.addColorStop(1,hsla(c.hue,c.sat,c.lit+16,0.98));
+      ctx.fillStyle=g; petalShape(len,wid); ctx.fill();
+      ctx.globalCompositeOperation='lighter';
+      ctx.strokeStyle=hsla(c.hue,100,c.lit+22,0.85*GLOW); ctx.lineWidth=Math.max(0.8,size*0.045);
+      petalShape(len,wid); ctx.stroke();
+      ctx.globalCompositeOperation='source-over';
+      ctx.restore();
+    }
+  }
+
+  ctx.globalCompositeOperation='lighter';
+  const cr=size*0.24*(0.5+0.5*open)*pulse;
+  const cg=ctx.createRadialGradient(0,-size*0.1,0,0,-size*0.1,cr);
+  cg.addColorStop(0,hsla(50,100,92,0.95*GLOW));
+  cg.addColorStop(0.5,hsla(c.hue,100,c.lit+18,0.7*GLOW));
+  cg.addColorStop(1,hsla(c.hue,100,c.lit,0));
+  ctx.fillStyle=cg; ctx.beginPath(); ctx.arc(0,-size*0.1,cr,0,6.29); ctx.fill();
+  if(open>0.45){
+    const n=5, sl=size*0.5*open;
+    for(let i=0;i<n;i++){
+      const a=(i-(n-1)/2)*0.28;
+      const tx=Math.sin(a)*sl, ty=-Math.cos(a)*sl - size*0.15;
+      ctx.strokeStyle=hsla(48,100,85,0.7*GLOW); ctx.lineWidth=Math.max(0.7,size*0.03);
+      ctx.beginPath(); ctx.moveTo(0,-size*0.1); ctx.quadraticCurveTo(tx*0.5,ty*0.7,tx,ty); ctx.stroke();
+      ctx.fillStyle=hsla(48,100,88,0.95*GLOW); ctx.beginPath(); ctx.arc(tx,ty,size*0.055,0,6.29); ctx.fill();
+    }
+  }
+  ctx.globalCompositeOperation='source-over';
+  ctx.restore();
+}
+
+/* ---------- glowing stem + leaf ---------- */
+function glowStem(x0,y0,cx,cy,x1,y1,w){
+  ctx.save(); ctx.lineCap='round';
+  ctx.globalCompositeOperation='lighter';
+  ctx.strokeStyle=hsla(STEM.hue,STEM.sat,STEM.lit,0.22*GLOW); ctx.lineWidth=w*3.4;
+  ctx.beginPath(); ctx.moveTo(x0,y0); ctx.quadraticCurveTo(cx,cy,x1,y1); ctx.stroke();
+  ctx.strokeStyle=hsla(STEM.hue,STEM.sat,STEM.lit+10,0.95); ctx.lineWidth=w;
+  ctx.beginPath(); ctx.moveTo(x0,y0); ctx.quadraticCurveTo(cx,cy,x1,y1); ctx.stroke();
+  ctx.restore();
+}
+function drawLeaf(x,y,len,dir,t){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(dir*0.7 + (reduceMotion?0:Math.sin(t*0.001+x)*0.05));
+  ctx.globalCompositeOperation='lighter';
+  const g=ctx.createLinearGradient(0,0,len*dir,0);
+  g.addColorStop(0,hsla(STEM.hue,STEM.sat,STEM.lit-14,0.5*GLOW)); g.addColorStop(1,hsla(STEM.hue,STEM.sat,STEM.lit+12,0.85*GLOW));
+  ctx.fillStyle=g; ctx.beginPath(); ctx.moveTo(0,0);
+  ctx.quadraticCurveTo(len*0.45*dir,-len*0.34, len*dir,0); ctx.quadraticCurveTo(len*0.45*dir, len*0.34, 0,0); ctx.fill();
+  ctx.strokeStyle=hsla(STEM.hue,100,80,0.8*GLOW); ctx.lineWidth=Math.max(0.5,len*0.03);
+  ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(len*dir,0); ctx.stroke();
+  ctx.restore();
+}
+
+/* ---------- fireflies ---------- */
+function seedSparks(){
+  const n=reduceMotion?0:42;
+  for(let i=0;i<n;i++) sparks.push({
+    x:Math.random(), y:Math.random(), s:(1+Math.random()*2.2)*dpr,
+    vy:(0.06+Math.random()*0.16)*dpr, wob:Math.random()*6.28, ws:0.4+Math.random()*0.8,
+    hue:[326,336,44,300,352][(Math.random()*5)|0], tw:Math.random()*6.28
+  });
+}
+function drawSparks(t){
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  for(const p of sparks){
+    p.y-=p.vy/canvas.height; p.wob+=0.01*p.ws;
+    if(p.y<-0.02){ p.y=1.02; p.x=Math.random(); }
+    const x=(p.x+Math.sin(p.wob)*0.012)*canvas.width, y=p.y*canvas.height;
+    const a=(0.35+0.3*Math.sin(t*0.003+p.tw))*GLOW;
+    const g=ctx.createRadialGradient(x,y,0,x,y,p.s*4);
+    g.addColorStop(0,hsla(p.hue,100,80,a)); g.addColorStop(1,hsla(p.hue,100,80,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,p.s*4,0,6.29); ctx.fill();
+    ctx.fillStyle=hsla(p.hue,100,92,a+0.25); ctx.beginPath(); ctx.arc(x,y,p.s,0,6.29); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ---------- glowing petals drifting down ---------- */
+function spawnFaller(x,y,c){ if(reduceMotion||fallers.length>40) return;
+  fallers.push({x,y,vx:(Math.random()-0.5)*0.4*dpr,vy:(0.25+Math.random()*0.5)*dpr,rot:Math.random()*6.29,vr:(Math.random()-0.5)*0.05,size:(6+Math.random()*7)*dpr,c,life:1}); }
+function drawFallers(){
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  for(let i=fallers.length-1;i>=0;i--){ const p=fallers[i]; p.x+=p.vx; p.y+=p.vy; p.vy+=0.005*dpr; p.rot+=p.vr; p.life-=0.004;
+    if(p.life<=0||p.y>canvas.height+30){ fallers.splice(i,1); continue; }
+    ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot); ctx.globalAlpha=Math.max(0,p.life)*0.8*GLOW;
+    ctx.fillStyle=hsla(p.c.hue,p.c.sat,p.c.lit+8,0.9); petalShape(p.size,p.size*0.5); ctx.fill(); ctx.restore(); }
+  ctx.restore(); ctx.globalAlpha=1;
+}
+
+/* ---------- corner vase ---------- */
+function drawVase(x, baseY, s, bloom, growth, t){
+  const H=s*2.6, W=s*1.6, topY=baseY-H;
+  ctx.fillStyle='rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(x,baseY,W*0.62,s*0.18,0,0,6.29); ctx.fill();
+  const g=ctx.createLinearGradient(x-W/2,0,x+W/2,0);
+  g.addColorStop(0,'rgba(40,18,52,.92)'); g.addColorStop(.5,'rgba(70,32,88,.92)'); g.addColorStop(1,'rgba(34,14,44,.92)');
+  ctx.fillStyle=g; ctx.beginPath();
+  ctx.moveTo(x-W*0.30, topY);
+  ctx.bezierCurveTo(x-W*0.52, topY+H*0.28, x-W*0.5, baseY-H*0.14, x-W*0.26, baseY);
+  ctx.lineTo(x+W*0.26, baseY);
+  ctx.bezierCurveTo(x+W*0.5, baseY-H*0.14, x+W*0.52, topY+H*0.28, x+W*0.30, topY);
+  ctx.closePath(); ctx.fill();
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  ctx.strokeStyle=hsla(330,95,70,0.8*GLOW); ctx.lineWidth=Math.max(1,s*0.05);
+  ctx.beginPath(); ctx.ellipse(x,topY,W*0.30,s*0.1,0,0,6.29); ctx.stroke();
+  const ig=ctx.createRadialGradient(x,topY,0,x,topY,W*0.8);
+  ig.addColorStop(0,hsla(330,95,70,0.25*GLOW)); ig.addColorStop(1,hsla(330,95,70,0));
+  ctx.fillStyle=ig; ctx.beginPath(); ctx.arc(x,topY,W*0.8,0,6.29); ctx.fill();
+  ctx.restore();
+
+  // luminous bouquet — a wide, graceful spray that opens as it blooms
+  const neckX=x, neckY=topY+s*0.04, n=11, heads=[];
+  const spreadK=0.5+0.5*bloom;                                    // the fan opens with the bloom
+  for(let i=0;i<n;i++){
+    const tt=i/(n-1)-0.5;
+    const a=tt*2.1*spreadK;                                       // fan angle from vertical
+    const L=s*(1.7+6.3*growth)*(0.68+0.32*Math.cos(tt*Math.PI*0.92)); // tall center, shorter sides
+    const sway=reduceMotion?0:Math.sin(t*0.0009+i*1.7)*s*0.12*(0.3+bloom);
+    const dirX=Math.sin(a), dirY=-Math.cos(a);
+    const hx=neckX+dirX*L+sway, hy=neckY+dirY*L + Math.abs(tt)*L*0.08;  // outer stems arch over
+    // S-curved stem: rises from the neck, then leans gracefully outward
+    ctx.save(); ctx.lineCap='round'; ctx.globalCompositeOperation='lighter';
+    const path=()=>{ ctx.beginPath(); ctx.moveTo(neckX+tt*W*0.16,neckY);
+      ctx.bezierCurveTo(neckX+tt*W*0.1, neckY-L*0.38, neckX+dirX*L*0.55, neckY+dirY*L*0.78, hx, hy); };
+    const w0=Math.max(1.2,s*0.055);
+    ctx.strokeStyle=hsla(STEM.hue,STEM.sat,STEM.lit,0.22*GLOW); ctx.lineWidth=w0*3.2; path(); ctx.stroke();
+    ctx.strokeStyle=hsla(STEM.hue,STEM.sat,STEM.lit+10,0.95); ctx.lineWidth=w0; path(); ctx.stroke();
+    ctx.restore();
+    if(L>s*2.4 && i%2===0) drawLeaf(neckX+dirX*L*0.4, neckY+dirY*L*0.5, s*0.62, tt<0?-1:1, t);
+    heads.push({hx,hy,rot:a*0.45,big:(i%2===0),c:VASE_BLOOMS[i%VASE_BLOOMS.length]});
+  }
+  // heads tilt outward with the fan; large blooms alternate with smaller buds
+  for(const hd of heads){ drawRose(hd.hx,hd.hy, s*(hd.big?0.52:0.38), 0.25+0.75*bloom, hd.c, t, hd.rot);
+    if(bloom>0.7 && Math.random()<0.006) spawnFaller(hd.hx,hd.hy,hd.c); }
+}
+
+/* ---------- FLOWER CROWN: a luminous arc of blooms, buds & leaves on the hairline ---------- */
+/* Anchored to the hairline, scaled by eye distance (falls back to the face box).
+   CR_HAIR = band height above the eye line (in eye-distances) ≈ the hairline;
+   CR_WE = crown width in eye-distances; CR_PEAK/CR_DIP shape the arc (vs crown width). */
+const CR_HAIR=1.12, CR_WE=2.6, CR_PEAK=0.34, CR_DIP=0.05;
+
+function drawCrown(t){
+  if(!face) return;
+  const M=getMap();
+  const fw=face.w*M.dw, fh=face.h*M.dh;
+
+  // anchor & scale: eye landmarks give a distance-robust head size; band sits at the hairline
+  let ax, ay, widthPx, haveEyes=false;
+  if(face.eR && face.eL){
+    const r={x:M.x(face.eR.x),y:M.y(face.eR.y)}, l={x:M.x(face.eL.x),y:M.y(face.eL.y)};
+    const E=Math.hypot(l.x-r.x,l.y-r.y);
+    if(E>fw*0.15 && E<fw*0.95){
+      haveEyes=true;
+      const target=clamp(Math.atan2(l.y-r.y,l.x-r.x),-0.35,0.35);
+      crownAng+=(target-crownAng)*0.06;
+      const mx=(r.x+l.x)/2, my=(r.y+l.y)/2;
+      const ux=Math.sin(crownAng), uy=-Math.cos(crownAng);   // head-up direction
+      ax=mx+ux*E*CR_HAIR; ay=my+uy*E*CR_HAIR;                 // hairline point above the eyes
+      widthPx=E*CR_WE;                                        // crown width tracks head width
+    }
+  }
+  if(!haveEyes){
+    crownAng+=(0-crownAng)*0.06;
+    ax=M.x(face.cx); ay=M.y(face.cy-face.h/2)+fh*0.04;        // face-box top ≈ hairline
+    widthPx=fw*1.12;
+  }
+
+  const halfW=widthPx*0.5, s=widthPx*0.11;
+  const cb=0.5+0.5*bloomLevel;                        // blooms open with the left palm
+  const peak=widthPx*CR_PEAK, dip=widthPx*CR_DIP;
+  const arc=(u,rise)=>({ x:u*halfW, y:-peak*(1-u*u)+dip*u*u - rise });
+
+  ctx.save(); ctx.globalAlpha=clamp(face.alpha,0,1);
+  ctx.translate(ax, ay); ctx.rotate(crownAng);
+
+  // aura behind the whole crown — brightens with the right (glow) hand
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  const ag=ctx.createRadialGradient(0,-widthPx*0.18,0,0,-widthPx*0.18,widthPx*0.75);
+  ag.addColorStop(0,hsla(46,100,75,0.18*GLOW));
+  ag.addColorStop(0.5,hsla(330,95,70,0.09*GLOW));
+  ag.addColorStop(1,hsla(330,95,70,0));
+  ctx.fillStyle=ag; ctx.beginPath(); ctx.arc(0,-widthPx*0.18,widthPx*0.75,0,6.29); ctx.fill();
+  ctx.restore();
+
+  // back layer: glowing greenery filling the gaps
+  const NB=9;
+  for(let i=0;i<NB;i++){ const u=(i/(NB-1))*2-1, p=arc(u, s*1.1+s*0.3*Math.sin(i*1.7)); drawLeaf(p.x,p.y, s*(1.2+0.4*Math.cos(i)), u<0?-1:1, t); }
+  // mid layer: small filler buds
+  const NF=10;
+  for(let i=0;i<NF;i++){ const u=((i+0.5)/NF)*2-1, p=arc(u, s*0.3+s*0.2*Math.sin(i*2.3)); drawRose(p.x,p.y, s*(0.45+0.18*Math.abs(Math.cos(i))), cb*0.92, CROWN_BLOOMS[(i*3)%CROWN_BLOOMS.length], t, u*0.25); }
+  // front layer: main blooms, largest at the center
+  const N=11;
+  for(let i=0;i<N;i++){ const u=(i/(N-1))*2-1, p=arc(u,0); const sz=s*(0.6+0.95*(1-Math.abs(u)))*(0.92+0.14*Math.sin(i*5)); drawRose(p.x,p.y, sz, cb, CROWN_BLOOMS[i%CROWN_BLOOMS.length], t, u*0.3); }
+  // focal centerpiece at the peak
+  const c=arc(0,0);
+  drawRose(c.x, c.y - s*0.5, s*1.5, Math.max(cb,0.7), CROWN_BLOOMS[3], t, 0);
+  ctx.restore();
+}
+
+/* ---------- detection ---------- */
+let lastVideoTime=-1;
+function detect(now){
+  let h=null,f=null;
+  try{ h=handLandmarker.detectForVideo(video,now);}catch(e){}
+  try{ f=faceDetector.detectForVideo(video,now);}catch(e){}
+  const M=getMap();
+
+  let leftSeen=false, rightSeen=false;
+  if(h&&h.landmarks&&h.landmarks.length){
+    const hd=h.handedness||h.handednesses||[];
+    for(let i=0;i<h.landmarks.length;i++){
+      const lm=h.landmarks[i];
+      const cat=(hd[i]&&hd[i][0])?hd[i][0].categoryName:null;
+      // MediaPipe labels assume a mirrored selfie feed; we detect on raw frames, so swap.
+      let user = cat==='Left'?'right' : cat==='Right'?'left' : null;
+      if(!user) user = (M.x(lm[0].x) < canvas.width/2) ? 'left' : 'right'; // fallback: screen side
+      const m=metrics(lm), palm=lm[9];
+      if(user==='left' && !leftSeen){
+        leftSeen=true; leftFade=1;
+        bloomTarget=m.bloom; growthTarget=m.growth;
+        leftHand={x:M.x(palm.x),y:M.y(palm.y),open:m.bloom};
+        measure={ax:M.x(lm[4].x),ay:M.y(lm[4].y),bx:M.x(lm[8].x),by:M.y(lm[8].y),amt:m.growth};
+      } else if(user==='right' && !rightSeen){
+        rightSeen=true; rightFade=1;
+        glowTarget=GLOW_BASE + (1.35-GLOW_BASE)*m.bloom;
+        rightHand={x:M.x(palm.x),y:M.y(palm.y),open:m.bloom};
+      }
+    }
+  }
+  if(!leftSeen){ bloomTarget*=0.985; leftFade*=0.9; measure=null; }   // growth HOLDS its last value
+  if(!rightSeen){ glowTarget+=(GLOW_BASE-glowTarget)*0.05; rightFade*=0.9; }
+
+  if(f&&f.detections&&f.detections.length){
+    const det=f.detections[0], b=det.boundingBox, vw=video.videoWidth||1280, vh=video.videoHeight||720;
+    const tgt={cx:(b.originX+b.width/2)/vw,cy:(b.originY+b.height/2)/vh,w:b.width/vw,h:b.height/vh};
+    if(!face) face={...tgt,alpha:0,present:true,eR:null,eL:null};
+    const k=0.22;                                             // steadier crown: slower box tracking
+    face.cx+=(tgt.cx-face.cx)*k; face.cy+=(tgt.cy-face.cy)*k; face.w+=(tgt.w-face.w)*k; face.h+=(tgt.h-face.h)*k; face.present=true;
+    const kp=det.keypoints;
+    if(kp&&kp.length>=2){ const R={x:kp[0].x,y:kp[0].y}, L={x:kp[1].x,y:kp[1].y};
+      if(!face.eR){ face.eR={...R}; face.eL={...L}; }
+      else { const e=0.3; face.eR.x+=(R.x-face.eR.x)*e; face.eR.y+=(R.y-face.eR.y)*e; face.eL.x+=(L.x-face.eL.x)*e; face.eL.y+=(L.y-face.eL.y)*e; } }
+  } else if(face) face.present=false;
+}
+
+/* ---------- main loop ---------- */
+function loop(now){
+  if(!running) return;
+  if(video.readyState>=2 && video.videoWidth>0 && video.currentTime!==lastVideoTime){ lastVideoTime=video.currentTime; detect(now); }
+  const cw=canvas.width, ch=canvas.height, M=getMap();
+  ctx.clearRect(0,0,cw,ch);
+  ctx.save(); ctx.translate(cw,0); ctx.scale(-1,1); ctx.drawImage(video,M.dx,M.dy,M.dw,M.dh); ctx.restore();
+
+  ctx.fillStyle='rgba(12,5,16,.32)'; ctx.fillRect(0,0,cw,ch);
+  const wash=ctx.createRadialGradient(cw/2,ch*0.42,ch*0.18,cw/2,ch*0.5,ch*0.95);
+  wash.addColorStop(0,'rgba(12,5,16,0)'); wash.addColorStop(1,'rgba(12,5,16,.72)');
+  ctx.fillStyle=wash; ctx.fillRect(0,0,cw,ch);
+
+  bloomLevel+=(clamp(bloomTarget,0,1)-bloomLevel)*0.08;
+  growthLevel+=(clamp(growthTarget,0,1)-growthLevel)*0.08;
+  GLOW+=(clamp(glowTarget,0.2,1.35)-GLOW)*0.08;
+
+  drawSparks(now);
+
+  const vs=Math.min(cw,ch)*0.072, vx=cw - vs*2.4, vy=ch - vs*0.5;
+  drawVase(vx, vy, vs, bloomLevel, growthLevel, now);
+
+  drawCrown(now);
+  if(face){ const ta=face.present?1:0; face.alpha+=(ta-face.alpha)*(face.present?0.18:0.06); if(!face.present&&face.alpha<0.01) face=null; }
+
+  if(measure && leftFade>0.1){ ctx.save(); ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=leftFade*(0.3+0.5*measure.amt);
+    ctx.strokeStyle='hsl(45 100% 78%)'; ctx.lineWidth=Math.max(1.2,2*dpr); ctx.setLineDash([2*dpr,5*dpr]);
+    ctx.beginPath(); ctx.moveTo(measure.ax,measure.ay); ctx.lineTo(measure.bx,measure.by); ctx.stroke(); ctx.setLineDash([]);
+    for(const p of [[measure.ax,measure.ay],[measure.bx,measure.by]]){ ctx.fillStyle='hsl(45 100% 82%)'; ctx.beginPath(); ctx.arc(p[0],p[1],3*dpr,0,6.29); ctx.fill(); } ctx.restore(); }
+
+  // left aura = pink (flowers), right aura = gold (glow)
+  if(leftHand && leftFade>0.02){ ctx.save(); ctx.globalCompositeOperation='lighter';
+    const r=(cw*0.065)*(0.5+leftHand.open), a=leftFade*(0.12+0.45*leftHand.open);
+    const g=ctx.createRadialGradient(leftHand.x,leftHand.y,0,leftHand.x,leftHand.y,r);
+    g.addColorStop(0,hsla(330,95,72,a)); g.addColorStop(1,hsla(330,95,72,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(leftHand.x,leftHand.y,r,0,6.29); ctx.fill(); ctx.restore(); }
+  if(rightHand && rightFade>0.02){ ctx.save(); ctx.globalCompositeOperation='lighter';
+    const r=(cw*0.065)*(0.5+rightHand.open), a=rightFade*(0.12+0.5*rightHand.open);
+    const g=ctx.createRadialGradient(rightHand.x,rightHand.y,0,rightHand.x,rightHand.y,r);
+    g.addColorStop(0,hsla(46,100,78,a)); g.addColorStop(1,hsla(46,100,78,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(rightHand.x,rightHand.y,r,0,6.29); ctx.fill(); ctx.restore(); }
+
+  drawFallers();
+
+  const blooming=bloomLevel>0.45;
+  dot.style.background=blooming?'var(--gold)':'var(--coral)';
+  dot.style.boxShadow=`0 0 10px ${blooming?'var(--gold)':'var(--coral)'}`;
+  hintText.textContent=blooming?'Left thumb & finger to grow · right palm to glow':'Left palm to bloom · right palm to glow';
+
+  requestAnimationFrame(loop);
+}
+
+/* ---------- setup ---------- */
+async function initModels(){
+  const fileset=await FilesetResolver.forVisionTasks(VISION_WASM);
+  const mk=async(make,d)=>{ try{return await make(d);}catch(e){return await make('CPU');} };
+  handLandmarker=await mk(d=>HandLandmarker.createFromOptions(fileset,{baseOptions:{modelAssetPath:HAND_MODEL,delegate:d},runningMode:"VIDEO",numHands:2}),'GPU');
+  faceDetector =await mk(d=>FaceDetector.createFromOptions(fileset,{baseOptions:{modelAssetPath:FACE_MODEL,delegate:d},runningMode:"VIDEO",minDetectionConfidence:0.5}),'GPU');
+}
+async function initCamera(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ const e=new Error('insecure'); e.name='InsecureContext'; throw e; }
+  const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'},audio:false});
+  video.srcObject=stream; await video.play();
+  if(!video.videoWidth) await new Promise(r=>{ video.onloadedmetadata=()=>r(); });
+}
+function describeError(e){ switch(e&&e.name){
+  case 'NotAllowedError': case 'SecurityError': return 'Camera access was blocked. Allow it in your browser, then reload.';
+  case 'NotFoundError': case 'OverconstrainedError': return 'No camera found. Connect one and reload.';
+  case 'NotReadableError': return 'The camera is busy in another app. Close it and reload.';
+  case 'InsecureContext': return 'Open this over https:// or http://localhost (a plain file path blocks the camera).';
+  default: return 'Something interrupted the garden. Reload and try again.'; }
+}
+
+begin.addEventListener('click', async()=>{
+  begin.disabled=true; statusEl.textContent='Waking the garden…';
+  try{
+    await initModels(); statusEl.textContent='Opening the camera…'; await initCamera();
+    seedSparks(); running=true; requestAnimationFrame(loop);
+    intro.classList.add('hidden'); setTimeout(()=>intro.remove(),1200);
+    setTimeout(()=>hint.style.opacity='1',600); setTimeout(()=>hint.style.opacity='0',9000);
+  }catch(e){ console.error(e); statusEl.textContent=describeError(e); begin.disabled=false; }
+});
+</script>
+</body>
+</html>
